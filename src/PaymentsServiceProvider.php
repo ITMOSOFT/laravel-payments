@@ -6,8 +6,10 @@ use Illuminate\Support\ServiceProvider;
 use ItmoSoft\Payments\Contracts\WebhookSignatureVerifier;
 use ItmoSoft\Payments\Services\GatewayHttpClient;
 use ItmoSoft\Payments\Services\HmacSha256WebhookVerifier;
+use ItmoSoft\Payments\Services\PayFastSignature;
 use ItmoSoft\Payments\Services\PaymentGatewayManager;
 use ItmoSoft\Payments\Services\PaymentManager;
+use ItmoSoft\Payments\Services\SafepayWebhookVerifier;
 
 class PaymentsServiceProvider extends ServiceProvider
 {
@@ -20,6 +22,8 @@ class PaymentsServiceProvider extends ServiceProvider
         $this->app->alias(PaymentGatewayManager::class, 'itmosoft.payments.gateways');
         $this->app->singleton(GatewayHttpClient::class);
         $this->app->singleton(WebhookSignatureVerifier::class, HmacSha256WebhookVerifier::class);
+        $this->app->singleton(SafepayWebhookVerifier::class);
+        $this->app->singleton(PayFastSignature::class);
     }
 
     public function boot(): void

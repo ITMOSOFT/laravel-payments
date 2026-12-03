@@ -53,7 +53,7 @@ final class GatewayHttpClient
 
         try {
             $response = $request->send(strtoupper($method), ltrim($path, '/'), [
-                'json' => $payload,
+                'json' => $payload === [] ? (object) [] : $payload,
             ]);
         } catch (ConnectionException $exception) {
             throw new GatewayConnectionException(

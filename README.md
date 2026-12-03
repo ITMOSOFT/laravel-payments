@@ -106,3 +106,60 @@ composer test
 ## License
 
 MIT.
+
+## Pakistan gateway adapters (Phase 2)
+
+Phase 2 adds first-party adapters for Safepay and Premier PayFast. Both drivers are disabled by default and must be explicitly enabled in environment configuration.
+
+### Safepay
+
+```dotenv
+ITMOSOFT_PAYMENTS_SAFEPAY_ENABLED=true
+SAFEPAY_BASE_URL=https://sandbox.api.getsafepay.com
+SAFEPAY_API_KEY=your_server_api_key
+SAFEPAY_WEBHOOK_SECRET=your_webhook_hmac_secret
+SAFEPAY_INTENT=CYBERSOURCE
+```
+
+Create a tracker using integer minor units (for example, PKR 100.00 is `amount_minor` 10000):
+
+```php
+$result = app(\ItmoSoft\Payments\Services\PaymentGatewayManager::class)
+    ->driver('safepay')
+    ->authorize([
+        'amount_minor' => 10000,
+        'currency' => 'PKR',
+        'metadata' => ['order_id' => 'ORDER-1001'],
+        'idempotency_key' => 'checkout-ORDER-1001',
+    ]);
+
+$tracker = $result->gatewayReference;
+$trackerData = $result->data['tracker'];
+```
+
+Safepay is tracker/action based. The adapter returns the tracker and its `next_actions`; your checkout integration must execute the appropriate provider action payloads with `processAction()` and complete any shopper/3-D Secure interaction. The adapter does not guess provider action schemas. For manual capture, call `capture(['tracker' => $tracker])`. For refunds, call `refund(['tracker' => $tracker, 'amount_minor' => 2500, 'currency' => 'PKR'])`. For a void, call `cancel(['tracker' => $tracker, 'void_kind' => 'VOID_PAYMENT'])`.
+
+Verify Safepay webhooks using the exact raw request body and `X-SFPY-SIGNATURE` header:
+
+```php
+$valid = app(\ItmoSoft\Payments\Services\SafepayWebhookVerifier::class)->verify(
+    $request->getContent(),
+    (string) $request->header('X-SFPY-SIGNATURE'),
+    (string) config('itmosoft-payments.gateways.safepay.webhook_secret'),
+);
+```
+
+### Premier PayFast
+
+```dotenv
+ITMOSOFT_PAYMENTS_PREMIER_PAYFAST_ENABLED=true
+PREMIER_PAYFAST_BASE_URL=https://the-api-host-issued-to-your-merchant
+PREMIER_PAYFAST_MERCHANT_ID=your_merchant_id
+PREMIER_PAYFAST_SECURED_KEY=your_secured_key
+```
+
+The API host is deliberately not guessed; configure the exact sandbox or production API host issued by Premier PayFast. Each operation obtains a bearer token using the supplied `customer_ip`.
+
+The first `authorize()` call starts the temporary instrument-token / OTP / 3-D Secure flow. Pass the API's returned `instrument_token`, customer identifiers, amount, OTP and any 3DS fields in a second `authorize()` call to submit `/transaction/tokenized`. Amounts are decimal strings (such as `'100.00'`); floats are rejected. The adapter also supports transaction status lookup, capture, void, and refund operations. See `docs/PHASE_02_PAKISTAN_GATEWAYS.md` for payload examples and limitations.
+
+**PCI note:** Premier PayFast's documented tokenization endpoint accepts card/account details from the merchant server. Do not store or log PAN, CVV, OTP, or raw instrument payloads. Confirm your PCI scope and use a compliant collection/tokenization approach before enabling live card processing.
