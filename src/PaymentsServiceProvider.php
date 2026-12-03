@@ -4,6 +4,7 @@ namespace ItmoSoft\Payments;
 
 use Illuminate\Support\ServiceProvider;
 use ItmoSoft\Payments\Contracts\WebhookSignatureVerifier;
+use ItmoSoft\Payments\Contracts\PaymentGatewayResolver;
 use ItmoSoft\Payments\Services\GatewayHttpClient;
 use ItmoSoft\Payments\Services\HmacSha256WebhookVerifier;
 use ItmoSoft\Payments\Services\PayFastSignature;
@@ -20,6 +21,7 @@ class PaymentsServiceProvider extends ServiceProvider
         $this->app->singleton(PaymentManager::class);
         $this->app->alias(PaymentManager::class, 'itmosoft.payments');
         $this->app->singleton(PaymentGatewayManager::class, fn ($app) => new PaymentGatewayManager($app, $app['config']));
+        $this->app->bind(PaymentGatewayResolver::class, fn ($app) => $app->make(PaymentGatewayManager::class));
         $this->app->alias(PaymentGatewayManager::class, 'itmosoft.payments.gateways');
         $this->app->singleton(GatewayHttpClient::class);
         $this->app->singleton(WebhookSignatureVerifier::class, HmacSha256WebhookVerifier::class);

@@ -7,11 +7,12 @@ namespace ItmoSoft\Payments\Services;
 use Closure;
 use Illuminate\Contracts\Container\Container;
 use ItmoSoft\Payments\Contracts\PaymentGateway;
+use ItmoSoft\Payments\Contracts\PaymentGatewayResolver;
 use InvalidArgumentException;
 use LogicException;
 
 /** Resolves configured payment gateway adapters without coupling the core to providers. */
-final class PaymentGatewayManager
+final class PaymentGatewayManager implements PaymentGatewayResolver
 {
     /** @var array<string, Closure(Container): PaymentGateway> */
     private array $customCreators = [];

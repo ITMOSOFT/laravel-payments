@@ -20,14 +20,18 @@ final class StripeGateway implements PaymentGateway
         $body = [
             'amount' => $this->amountMinor($payload),
             'currency' => strtolower($this->string($payload, 'currency', (string) config('itmosoft-payments.default_currency', 'USD'))),
-            'capture_method' => 'manual',
+            'capture_method' => $this->captureMethod($payload),
         ];
         foreach (['payment_method', 'customer', 'description', 'receipt_email', 'return_url', 'setup_future_usage'] as $key) {
             if (isset($payload[$key])) $body[$key] = $payload[$key];
         }
         if (isset($payload['metadata']) && is_array($payload['metadata'])) $body['metadata'] = $payload['metadata'];
+        if (isset($payload['off_session'])) {
+            if (! is_bool($payload['off_session'])) throw new InvalidArgumentException('Stripe off_session must be a boolean.');
+            $body['off_session'] = $payload['off_session'];
+        }
         if (isset($payload['confirm'])) $body['confirm'] = (bool) $payload['confirm'];
-        elseif (isset($payload['payment_method'])) $body['confirm'] = true;
+        elseif (isset($payload['payment_method']) || ($payload['off_session'] ?? false) === true) $body['confirm'] = true;
 
         $response = $this->request('POST', '/v1/payment_intents', $body, $payload);
         return $this->result($response, 'pending');
@@ -68,6 +72,18 @@ final class StripeGateway implements PaymentGateway
         $providerStatus = (string) ($response['status'] ?? 'pending');
         $status = match ($providerStatus) { 'succeeded' => 'refunded', 'pending' => 'pending', 'failed' => 'failed', default => $providerStatus };
         return new GatewayResult(in_array($providerStatus, ['succeeded', 'pending'], true), $status, $response['id'] ?? null, null, $response);
+    }
+
+    private function captureMethod(array $payload): string
+    {
+        $method = $payload['capture_method'] ?? 'manual';
+        if (! is_string($method) || ! in_array($method, ['manual', 'automatic'], true)) {
+            throw new InvalidArgumentException('Stripe capture_method must be manual or automatic.');
+        }
+        if (($payload['off_session'] ?? false) === true && $method !== 'automatic') {
+            throw new InvalidArgumentException('Off-session subscription payments must use automatic capture.');
+        }
+        return $method;
     }
 
     /** Convert a major-unit decimal string to Stripe minor units without float arithmetic. */
