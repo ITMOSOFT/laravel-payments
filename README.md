@@ -100,7 +100,7 @@ composer test
 
 - A recorded refund is bookkeeping, not a funds transfer. Execute the refund with the provider first.
 - Do not trust client-supplied statuses or unverified webhook payloads.
-- No provider-specific adapter is included in this foundation phase.
+- Provider-specific adapters are documented in the Phase 2 and Phase 3 sections below; this foundation does not itself initiate provider operations.
 - The current payment schema uses `DECIMAL(14,2)` and existing manager arithmetic uses floats. The organization already has `itmosoft/laravel-money`; migration to currency-aware precision is a separate compatibility phase and is not silently changed here.
 
 ## License
@@ -163,3 +163,105 @@ The API host is deliberately not guessed; configure the exact sandbox or product
 The first `authorize()` call starts the temporary instrument-token / OTP / 3-D Secure flow. Pass the API's returned `instrument_token`, customer identifiers, amount, OTP and any 3DS fields in a second `authorize()` call to submit `/transaction/tokenized`. Amounts are decimal strings (such as `'100.00'`); floats are rejected. The adapter also supports transaction status lookup, capture, void, and refund operations. See `docs/PHASE_02_PAKISTAN_GATEWAYS.md` for payload examples and limitations.
 
 **PCI note:** Premier PayFast's documented tokenization endpoint accepts card/account details from the merchant server. Do not store or log PAN, CVV, OTP, or raw instrument payloads. Confirm your PCI scope and use a compliant collection/tokenization approach before enabling live card processing.
+
+
+## Stripe and PayPal adapters (Phase 3)
+
+Phase 3 adds native HTTP adapters for Stripe PaymentIntents and PayPal Orders v2 / Payments v2. Both gateways are disabled by default. No third-party SDK dependency is added.
+
+### Environment configuration
+
+```dotenv
+ITMOSOFT_PAYMENTS_STRIPE_ENABLED=false
+STRIPE_SECRET_KEY=sk_test_replace_me
+STRIPE_WEBHOOK_SECRET=whsec_replace_me
+STRIPE_API_BASE_URL=https://api.stripe.com
+
+ITMOSOFT_PAYMENTS_PAYPAL_ENABLED=false
+PAYPAL_BASE_URL=https://api-m.sandbox.paypal.com
+PAYPAL_CLIENT_ID=replace_me
+PAYPAL_CLIENT_SECRET=replace_me
+PAYPAL_WEBHOOK_ID=replace_me
+```
+
+Set the enable flags to `true` only after sandbox testing and credential configuration. Use `https://api-m.paypal.com` for PayPal live mode. Never expose secret credentials in browser code.
+
+### Stripe
+
+`authorize()` creates a PaymentIntent with `capture_method=manual`. Pass a positive decimal string in major currency units, or an integer `amount_minor`; floats are intentionally rejected. For a customer-confirmed flow, supply `payment_method` and optionally `confirm=true`. The response data includes the provider PaymentIntent, including its `client_secret` where Stripe returns one; expose that value only to the intended authenticated checkout client and never log it.
+
+```php
+$gateway = app(\ItmoSoft\Payments\Services\PaymentGatewayManager::class)->driver('stripe');
+
+$intent = $gateway->authorize([
+    'amount' => '125.50',
+    'currency' => 'USD',
+    'payment_method' => 'pm_...',
+    'confirm' => true,
+    'idempotency_key' => 'order-1001-authorize',
+]);
+
+$captured = $gateway->capture([
+    'payment_intent_id' => $intent->gatewayReference,
+    'idempotency_key' => 'order-1001-capture',
+]);
+
+$refund = $gateway->refund([
+    'payment_intent_id' => $intent->gatewayReference,
+    'amount' => '25.00',
+    'idempotency_key' => 'order-1001-refund-1',
+]);
+```
+
+Stripe amounts are converted to minor units without binary floating-point arithmetic. The built-in exponent map covers common zero- and three-decimal currencies; override exceptional currency precision using `currency_exponents` in package config. For a normal Payment Element / client-confirmation flow, create the intent without `payment_method` and complete confirmation with Stripe.js before acting on the webhook or retrieving the authoritative PaymentIntent status.
+
+Verify Stripe webhooks against the exact raw body and `Stripe-Signature` header:
+
+```php
+$valid = app(\ItmoSoft\Payments\Services\StripeWebhookSignatureVerifier::class)->verify(
+    $request->getContent(),
+    (string) $request->header('Stripe-Signature'),
+    (string) config('itmosoft-payments.gateways.stripe.webhook_secret'),
+);
+```
+
+The verifier validates timestamped `v1` signatures and enforces the configured tolerance (300 seconds by default). Use a separate webhook endpoint secret per Stripe endpoint. Verify the event type, live/test mode, account, object ID, amount and currency before applying ledger transitions.
+
+### PayPal
+
+`authorize()` without `order_id` creates an Orders v2 order with `intent=AUTHORIZE` and returns the order ID and approval URL. After the buyer approves the order, call `authorize(['order_id' => ...])` to authorize the funds. Capture using the returned `authorization_id`, or use `order_id` for an order capture flow. Void requires an uncaptured `authorization_id`. Refund requires a `capture_id`.
+
+```php
+$gateway = app(\ItmoSoft\Payments\Services\PaymentGatewayManager::class)->driver('paypal');
+
+$order = $gateway->authorize([
+    'amount' => '125.50',
+    'currency' => 'USD',
+    'reference' => 'ORDER-1001',
+    'idempotency_key' => 'order-1001-create',
+]);
+
+// Redirect the buyer to $order->data['approval_url']; after approval:
+$authorization = $gateway->authorize(['order_id' => $order->gatewayReference]);
+
+$capture = $gateway->capture([
+    'authorization_id' => $authorization->gatewayReference,
+    'idempotency_key' => 'order-1001-capture',
+]);
+
+$refund = $gateway->refund([
+    'capture_id' => $capture->gatewayReference,
+    'amount' => '25.00',
+    'currency' => 'USD',
+    'idempotency_key' => 'order-1001-refund-1',
+]);
+```
+
+The PayPal adapter obtains OAuth 2.0 access tokens server-side and caches them briefly. It uses `PayPal-Request-Id` for idempotency when supplied. Amounts are decimal strings or integers; floats are rejected. For webhook verification, configure `PAYPAL_WEBHOOK_ID` and pass the request headers plus decoded event to `PayPalGateway::verifyWebhookSignature($headers, $event)`. This calls PayPal's official verify-webhook-signature endpoint; do not process the event unless it returns `true`.
+
+### Integration boundaries
+
+- These adapters execute provider API operations; they do not update the local `Payment` ledger automatically. Call `PaymentManager` only after validating the provider response or a verified webhook.
+- The adapters do not create checkout UI, perform client-side 3DS/approval, or infer payment success from a redirect. The server must verify the final provider state.
+- Use stable idempotency keys for retried create/capture/refund operations. Never blindly retry a non-idempotent request after an ambiguous network failure; reconcile provider state first.
+- The package's current ledger still uses its existing two-decimal schema. The adapter's currency exponent handling does not migrate that ledger; the separate `laravel-money` compatibility workstream remains necessary.

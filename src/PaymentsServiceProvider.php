@@ -9,6 +9,7 @@ use ItmoSoft\Payments\Services\HmacSha256WebhookVerifier;
 use ItmoSoft\Payments\Services\PayFastSignature;
 use ItmoSoft\Payments\Services\PaymentGatewayManager;
 use ItmoSoft\Payments\Services\PaymentManager;
+use ItmoSoft\Payments\Services\StripeWebhookSignatureVerifier;
 use ItmoSoft\Payments\Services\SafepayWebhookVerifier;
 
 class PaymentsServiceProvider extends ServiceProvider
@@ -24,6 +25,7 @@ class PaymentsServiceProvider extends ServiceProvider
         $this->app->singleton(WebhookSignatureVerifier::class, HmacSha256WebhookVerifier::class);
         $this->app->singleton(SafepayWebhookVerifier::class);
         $this->app->singleton(PayFastSignature::class);
+        $this->app->singleton(StripeWebhookSignatureVerifier::class, fn ($app) => new StripeWebhookSignatureVerifier((int) $app['config']->get('itmosoft-payments.gateways.stripe.webhook_tolerance', 300)));
     }
 
     public function boot(): void

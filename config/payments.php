@@ -7,6 +7,7 @@ return [
         'pending', 'authorized', 'captured', 'partially_refunded',
         'refunded', 'failed', 'cancelled',
     ],
+    'currency_exponents' => [],
     'gateways' => [
         'safepay' => [
             'enabled' => env('ITMOSOFT_PAYMENTS_SAFEPAY_ENABLED', false),
@@ -29,6 +30,26 @@ return [
             'customer_ip' => env('PREMIER_PAYFAST_CUSTOMER_IP'),
             'timeout' => env('PREMIER_PAYFAST_TIMEOUT', 30),
             'connect_timeout' => env('PREMIER_PAYFAST_CONNECT_TIMEOUT', 10),
+        ],
+        'stripe' => [
+            'enabled' => env('ITMOSOFT_PAYMENTS_STRIPE_ENABLED', false),
+            'driver' => ItmoSoft\Payments\Gateways\StripeGateway::class,
+            'base_url' => env('STRIPE_API_BASE_URL', 'https://api.stripe.com'),
+            'secret_key' => env('STRIPE_SECRET_KEY'),
+            'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+            'webhook_tolerance' => env('STRIPE_WEBHOOK_TOLERANCE', 300),
+            'timeout' => env('STRIPE_TIMEOUT', 30),
+            'connect_timeout' => env('STRIPE_CONNECT_TIMEOUT', 10),
+        ],
+        'paypal' => [
+            'enabled' => env('ITMOSOFT_PAYMENTS_PAYPAL_ENABLED', false),
+            'driver' => ItmoSoft\Payments\Gateways\PayPalGateway::class,
+            'base_url' => env('PAYPAL_BASE_URL', 'https://api-m.sandbox.paypal.com'),
+            'client_id' => env('PAYPAL_CLIENT_ID'),
+            'client_secret' => env('PAYPAL_CLIENT_SECRET'),
+            'webhook_id' => env('PAYPAL_WEBHOOK_ID'),
+            'timeout' => env('PAYPAL_TIMEOUT', 30),
+            'connect_timeout' => env('PAYPAL_CONNECT_TIMEOUT', 10),
         ],
     ],
 ];
