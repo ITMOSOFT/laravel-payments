@@ -6,13 +6,12 @@ Gateway-agnostic payment intents, transactions and webhook event tracking for La
 
 - Payment records linked to orders, invoices or polymorphic payable models.
 - Authorization, capture, cancellation, failure and refund records.
-- Multiple transaction attempts per payment.
-- External gateway and transaction references.
-- Partial and full refund amount tracking.
+- Multiple transaction attempts per payment and external gateway references.
 - Webhook event persistence with gateway/event idempotency.
-- Gateway contract and normalized result DTO.
+- Existing `PaymentGateway` contract and normalized `GatewayResult` DTO.
+- Configurable gateway registry and provider-neutral HTTP transport.
+- Webhook signature verification contract with a generic HMAC-SHA256 implementation.
 - Events for authorization, capture, failure and refund updates.
-- Configurable table prefix.
 
 ## Requirements
 
@@ -27,7 +26,7 @@ php artisan vendor:publish --tag=itmosoft-payments-config
 php artisan migrate
 ```
 
-## Usage
+## Payment ledger usage
 
 ```php
 use ItmoSoft\Payments\Facades\Payments;
@@ -36,35 +35,51 @@ $payment = Payments::create([
     'order_id' => 123,
     'amount' => 79.95,
     'currency' => 'USD',
-    'gateway' => 'stripe',
+    'gateway' => 'example',
     'payment_method' => 'card',
 ]);
-
-$payment = Payments::authorize($payment, [
-    'gateway_reference' => 'pi_external_123',
-]);
-
-$payment = Payments::capture($payment);
-$payment = Payments::recordRefund($payment, ['amount' => 10]);
 ```
 
-The manager records gateway outcomes; it does not make HTTP calls. Implement `ItmoSoft\Payments\Contracts\PaymentGateway` in a gateway adapter and call the manager after receiving a verified gateway result.
+The `PaymentManager` continues to record verified gateway outcomes; it does not itself initiate external money movement.
 
-## Webhooks
+## Register a gateway adapter
 
 ```php
-$event = Payments::recordWebhook($payment, [
-    'gateway' => 'stripe',
-    'event_id' => 'evt_external_123',
-    'event_type' => 'payment_intent.succeeded',
-    'payload' => $verifiedPayload,
-]);
-
-// Process the verified event, then mark it processed.
-Payments::markWebhookProcessed($event);
+// config/itmosoft-payments.php
+'gateways' => [
+    'example' => [
+        'enabled' => true,
+        'driver' => App\Payments\ExampleGateway::class,
+        'base_url' => env('EXAMPLE_GATEWAY_BASE_URL'),
+        'token' => env('EXAMPLE_GATEWAY_TOKEN'),
+        'timeout' => 30,
+        'connect_timeout' => 10,
+        'headers' => [],
+        'idempotency_header' => 'Idempotency-Key',
+    ],
+],
 ```
 
-The unique `(gateway, event_id)` key and `firstOrCreate` prevent duplicate event rows. Verify webhook signatures in your gateway adapter before recording or acting on events.
+Resolve the adapter:
+
+```php
+use ItmoSoft\Payments\Services\PaymentGatewayManager;
+
+$gateway = app(PaymentGatewayManager::class)->driver('example');
+$result = $gateway->authorize($payload);
+```
+
+The adapter must implement the existing `ItmoSoft\Payments\Contracts\PaymentGateway` interface. Runtime factories can be registered using `PaymentGatewayManager::extend()`. Provider adapters own provider-specific request/response mapping and should pass a stable idempotency key for operations where the provider supports it.
+
+## Shared HTTP transport
+
+Use `GatewayHttpClient` from a provider adapter. It applies the gateway's configured base URL, bearer token, timeouts, headers, and idempotency header. It maps HTTP errors to `GatewayRequestException` and connection failures to `GatewayConnectionException`; retryability is exposed as metadata, but the client does not retry automatically.
+
+## Webhook verification
+
+`WebhookSignatureVerifier` is the extension contract. The included `HmacSha256WebhookVerifier` verifies an HMAC-SHA256 digest over the exact raw request body and uses constant-time comparison. Provider formats involving timestamped signatures, signed field concatenation, asymmetric keys, or replay windows require provider-specific implementations. Verify before recording or processing events. Validate account, event type, amount, currency, and payment reference independently.
+
+The existing `recordWebhook()` and `markWebhookProcessed()` methods remain unchanged. A valid signature alone does not authorize a payment state transition.
 
 ## Status behavior
 
@@ -74,8 +89,6 @@ The unique `(gateway, event_id)` key and `firstOrCreate` prevent duplicate event
 - `partially_refunded` -> `partially_refunded` or `refunded`
 - `failed`, `cancelled`, and `refunded` are terminal through the manager API
 
-`capture()` from `pending` records a direct capture. Refund records cannot exceed the captured amount less prior refunds.
-
 ## Tests
 
 ```bash
@@ -83,12 +96,12 @@ composer install
 composer test
 ```
 
-## Boundaries and production notes
+## Production boundaries
 
-- No gateway API calls or webhook signature verification are performed by the core package.
-- A recorded refund is a bookkeeping update, not a money movement. Execute the refund with a trusted gateway adapter first.
-- This initial version does not provide distributed locking or a complete concurrency-control strategy for simultaneous capture/refund calls. Add application-level locking or a gateway idempotency strategy for high-volume production use.
-- Do not trust client-supplied payment status or webhook payloads. Only record outcomes from verified server-side gateway responses.
+- A recorded refund is bookkeeping, not a funds transfer. Execute the refund with the provider first.
+- Do not trust client-supplied statuses or unverified webhook payloads.
+- No provider-specific adapter is included in this foundation phase.
+- The current payment schema uses `DECIMAL(14,2)` and existing manager arithmetic uses floats. The organization already has `itmosoft/laravel-money`; migration to currency-aware precision is a separate compatibility phase and is not silently changed here.
 
 ## License
 

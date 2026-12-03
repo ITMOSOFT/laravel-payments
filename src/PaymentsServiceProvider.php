@@ -3,6 +3,10 @@
 namespace ItmoSoft\Payments;
 
 use Illuminate\Support\ServiceProvider;
+use ItmoSoft\Payments\Contracts\WebhookSignatureVerifier;
+use ItmoSoft\Payments\Services\GatewayHttpClient;
+use ItmoSoft\Payments\Services\HmacSha256WebhookVerifier;
+use ItmoSoft\Payments\Services\PaymentGatewayManager;
 use ItmoSoft\Payments\Services\PaymentManager;
 
 class PaymentsServiceProvider extends ServiceProvider
@@ -12,6 +16,10 @@ class PaymentsServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/payments.php', 'itmosoft-payments');
         $this->app->singleton(PaymentManager::class);
         $this->app->alias(PaymentManager::class, 'itmosoft.payments');
+        $this->app->singleton(PaymentGatewayManager::class, fn ($app) => new PaymentGatewayManager($app, $app['config']));
+        $this->app->alias(PaymentGatewayManager::class, 'itmosoft.payments.gateways');
+        $this->app->singleton(GatewayHttpClient::class);
+        $this->app->singleton(WebhookSignatureVerifier::class, HmacSha256WebhookVerifier::class);
     }
 
     public function boot(): void
