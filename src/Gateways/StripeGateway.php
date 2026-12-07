@@ -12,7 +12,7 @@ use ItmoSoft\Payments\Exceptions\GatewayConnectionException;
 use ItmoSoft\Payments\Exceptions\GatewayRequestException;
 use InvalidArgumentException;
 
-/** Stripe PaymentIntents adapter. Amounts are sent in the currency's smallest unit. */
+/** Stripe PaymentIntents and customer payment-method adapter. */
 final class StripeGateway implements PaymentGateway
 {
     public function authorize(array $payload): GatewayResult
@@ -74,15 +74,108 @@ final class StripeGateway implements PaymentGateway
         return new GatewayResult(in_array($providerStatus, ['succeeded', 'pending'], true), $status, $response['id'] ?? null, null, $response);
     }
 
+    /** Create a SetupIntent that saves a payment method for future use. */
+    public function createSetupIntent(array $payload): GatewayResult
+    {
+        $customer = $this->customerId($payload);
+        $usage = $payload['usage'] ?? 'off_session';
+        if (! is_string($usage) || ! in_array($usage, ['on_session', 'off_session'], true)) {
+            throw new InvalidArgumentException('Stripe SetupIntent usage must be on_session or off_session.');
+        }
+        $types = $payload['payment_method_types'] ?? ['card'];
+        if (! is_array($types) || $types === []) {
+            throw new InvalidArgumentException('Stripe SetupIntent payment_method_types must be a non-empty array.');
+        }
+        foreach ($types as $type) {
+            if (! is_string($type) || ! preg_match('/^[a-z][a-z0-9_]*$/', $type)) {
+                throw new InvalidArgumentException('Stripe SetupIntent payment method type is invalid.');
+            }
+        }
+
+        $body = ['customer' => $customer, 'usage' => $usage, 'payment_method_types' => array_values($types)];
+        foreach (['description', 'return_url'] as $key) {
+            if (isset($payload[$key])) $body[$key] = $this->string($payload, $key, '');
+        }
+        if (isset($payload['metadata'])) {
+            if (! is_array($payload['metadata'])) throw new InvalidArgumentException('Stripe SetupIntent metadata must be an array.');
+            $body['metadata'] = $payload['metadata'];
+        }
+
+        $response = $this->request('POST', '/v1/setup_intents', $body, $payload);
+        return $this->resourceResult($response, 'created');
+    }
+
+    /** Retrieve a SetupIntent by its provider identifier. */
+    public function retrieveSetupIntent(array $payload): GatewayResult
+    {
+        $id = $this->setupIntentId($payload);
+        return $this->resourceResult($this->request('GET', '/v1/setup_intents/'.$id, [], $payload), 'retrieved');
+    }
+
+    /** Cancel a SetupIntent that has not completed. */
+    public function cancelSetupIntent(array $payload): GatewayResult
+    {
+        $id = $this->setupIntentId($payload);
+        return $this->resourceResult($this->request('POST', '/v1/setup_intents/'.$id.'/cancel', [], $payload), 'cancelled');
+    }
+
+    /** List a customer's attached payment methods. The caller must authorize the customer. */
+    public function listPaymentMethods(array $payload): GatewayResult
+    {
+        $customer = $this->customerId($payload);
+        $type = $payload['type'] ?? 'card';
+        if (! is_string($type) || ! preg_match('/^[a-z][a-z0-9_]*$/', $type)) {
+            throw new InvalidArgumentException('Stripe payment method type is invalid.');
+        }
+        $limit = $payload['limit'] ?? 100;
+        if (! is_int($limit) || $limit < 1 || $limit > 100) {
+            throw new InvalidArgumentException('Stripe payment method list limit must be between 1 and 100.');
+        }
+        $response = $this->request('GET', '/v1/payment_methods', ['customer' => $customer, 'type' => $type, 'limit' => $limit], $payload);
+        return new GatewayResult(true, 'listed', null, null, $response);
+    }
+
+    /** Retrieve a payment method before performing ownership-sensitive operations. */
+    public function retrievePaymentMethod(array $payload): GatewayResult
+    {
+        $id = $this->paymentMethodId($payload);
+        return $this->resourceResult($this->request('GET', '/v1/payment_methods/'.$id, [], $payload), 'retrieved');
+    }
+
+    /** Detach a payment method from its Stripe customer. Verify ownership before calling. */
+    public function detachPaymentMethod(array $payload): GatewayResult
+    {
+        $id = $this->paymentMethodId($payload);
+        return $this->resourceResult($this->request('POST', '/v1/payment_methods/'.$id.'/detach', [], $payload), 'detached');
+    }
+
+
+    /**
+     * Resolve Stripe's capture method.
+     *
+     * Manual capture remains the default for ordinary authorizations.
+     * Off-session collection must use automatic capture.
+     */
     private function captureMethod(array $payload): string
     {
-        $method = $payload['capture_method'] ?? 'manual';
-        if (! is_string($method) || ! in_array($method, ['manual', 'automatic'], true)) {
-            throw new InvalidArgumentException('Stripe capture_method must be manual or automatic.');
+        $offSession = $payload['off_session'] ?? false;
+
+        if (! is_bool($offSession)) {
+            throw new InvalidArgumentException('Stripe off_session must be a boolean.');
         }
-        if (($payload['off_session'] ?? false) === true && $method !== 'automatic') {
-            throw new InvalidArgumentException('Off-session subscription payments must use automatic capture.');
+
+        $configuredDefault = config('itmosoft-payments.gateways.stripe.capture_method', 'manual');
+        $default = $offSession ? 'automatic' : $configuredDefault;
+        $method = $payload['capture_method'] ?? $default;
+
+        if (! is_string($method) || ! in_array($method, ['automatic', 'manual', 'automatic_async'], true)) {
+            throw new InvalidArgumentException('Stripe capture_method must be automatic, automatic_async, or manual.');
         }
+
+        if ($offSession && $method === 'manual') {
+            throw new InvalidArgumentException('Stripe off-session payments require automatic capture.');
+        }
+
         return $method;
     }
 
@@ -114,13 +207,18 @@ final class StripeGateway implements PaymentGateway
         $secret = config('itmosoft-payments.gateways.stripe.secret_key');
         if (! is_string($secret) || $secret === '') throw new InvalidArgumentException('Stripe secret_key configuration is required.');
         $base = rtrim((string) config('itmosoft-payments.gateways.stripe.base_url', 'https://api.stripe.com'), '/');
-        $request = Http::baseUrl($base)->asForm()->acceptJson()->withToken($secret)
+        $request = Http::baseUrl($base)->acceptJson()->withToken($secret)
             ->timeout((int) config('itmosoft-payments.gateways.stripe.timeout', 30))
             ->connectTimeout((int) config('itmosoft-payments.gateways.stripe.connect_timeout', 10));
         $key = $context['idempotency_key'] ?? null;
         if (is_string($key) && $key !== '') $request = $request->withHeaders(['Idempotency-Key' => $key]);
-        try { $response = $request->post(ltrim($path, '/'), $body); }
-        catch (ConnectionException) { throw new GatewayConnectionException('Connection to Stripe failed.', 'stripe', null, true); }
+        try {
+            $response = strtoupper($method) === 'GET'
+                ? $request->get(ltrim($path, '/'), $body)
+                : $request->asForm()->post(ltrim($path, '/'), $body);
+        } catch (ConnectionException) {
+            throw new GatewayConnectionException('Connection to Stripe failed.', 'stripe', null, true);
+        }
         if (! $response->successful()) {
             $json = $response->json();
             $message = is_array($json) ? (string) ($json['error']['message'] ?? 'Stripe request failed.') : 'Stripe request failed.';
@@ -142,11 +240,43 @@ final class StripeGateway implements PaymentGateway
         return new GatewayResult(true, $status, isset($response['id']) ? (string) $response['id'] : null, $response['last_payment_error']['message'] ?? null, $response);
     }
 
+    private function resourceResult(array $response, string $fallback): GatewayResult
+    {
+        return new GatewayResult(
+            true,
+            is_string($response['status'] ?? null) ? $response['status'] : $fallback,
+            isset($response['id']) && is_string($response['id']) ? $response['id'] : null,
+            null,
+            $response,
+        );
+    }
+
     private function intentId(array $payload): string
     {
         $id = $payload['payment_intent_id'] ?? $payload['payment_intent'] ?? $payload['gateway_reference'] ?? null;
         if (! is_string($id)) throw new InvalidArgumentException('Stripe operation requires payment_intent_id or gateway_reference.');
         return $this->safeId($id);
+    }
+
+    private function setupIntentId(array $payload): string
+    {
+        $id = $payload['setup_intent_id'] ?? null;
+        if (! is_string($id) || ! preg_match('/^seti_[A-Za-z0-9]+$/', $id)) throw new InvalidArgumentException('A valid Stripe setup_intent_id is required.');
+        return $id;
+    }
+
+    private function paymentMethodId(array $payload): string
+    {
+        $id = $payload['payment_method_id'] ?? null;
+        if (! is_string($id) || ! preg_match('/^pm_[A-Za-z0-9]+$/', $id)) throw new InvalidArgumentException('A valid Stripe payment_method_id is required.');
+        return $id;
+    }
+
+    private function customerId(array $payload): string
+    {
+        $id = $payload['customer'] ?? $payload['customer_id'] ?? null;
+        if (! is_string($id) || ! preg_match('/^cus_[A-Za-z0-9]+$/', $id)) throw new InvalidArgumentException('A valid Stripe customer ID is required.');
+        return $id;
     }
 
     private function safeId(string $id): string

@@ -2,20 +2,32 @@
 
 All notable changes to `itmosoft/laravel-payments` are documented in this file.
 
-## [1.2.0] - Unreleased
+## [Unreleased]
+
+### Added
+- Stripe SetupIntent creation, retrieval and cancellation operations.
+- Stripe PaymentMethod listing, retrieval and detachment operations.
+- Stripe off-session PaymentIntent capture-method validation.
+
+### Improved
+- Preserve manual capture as the default for ordinary Stripe PaymentIntents.
+- Default off-session Stripe collection to automatic capture.
+- Reject manual capture for off-session collection and validate capture-method values.
+- Add focused Stripe SetupIntent and saved-payment-method adapter tests.
+
+## [1.2.0] - 2026-12-03
 
 ### Added
 - Introduce the `PaymentGatewayResolver` contract to allow applications and other packages to resolve payment gateways through an abstraction.
 - Bind `PaymentGatewayResolver` to `PaymentGatewayManager` through the service provider.
 - Add Stripe off-session PaymentIntent support for recurring subscription payments.
-- Add configurable Stripe capture methods: `manual` and `automatic`.
+- Add configurable Stripe capture methods.
 
 ### Improved
 - Preserve manual capture as the default Stripe behavior.
 - Require automatic capture for off-session Stripe payments.
 - Validate the `off_session` flag and capture method.
 - Improve compatibility with subscription billing integrations.
-- Add tests for Stripe off-session collection and gateway resolver behavior.
 
 ## [1.1.0] - Previously released
 
