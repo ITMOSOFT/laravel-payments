@@ -1,24 +1,38 @@
 # Changelog
 
-## Unreleased — Phase 01 Gateway Foundation
-- Added configurable payment gateway resolution and runtime driver registration.
-- Added a shared Laravel HTTP transport with timeouts, bearer-token support, idempotency headers, and normalized exceptions.
-- Added a webhook signature verification contract and raw-body HMAC-SHA256 implementation.
-- Preserved the existing payment lifecycle contract and database schema.
+All notable changes to `itmosoft/laravel-payments` are documented in this file.
+
+## [1.2.0] - Unreleased
+
+### Added
+- Introduce the `PaymentGatewayResolver` contract to allow applications and other packages to resolve payment gateways through an abstraction.
+- Bind `PaymentGatewayResolver` to `PaymentGatewayManager` through the service provider.
+- Add Stripe off-session PaymentIntent support for recurring subscription payments.
+- Add configurable Stripe capture methods: `manual` and `automatic`.
+
+### Improved
+- Preserve manual capture as the default Stripe behavior.
+- Require automatic capture for off-session Stripe payments.
+- Validate the `off_session` flag and capture method.
+- Improve compatibility with subscription billing integrations.
+- Add tests for Stripe off-session collection and gateway resolver behavior.
+
+## [1.1.0] - Previously released
+
+### Added
+- Configurable payment gateway resolution and runtime driver registration.
+- Shared Laravel HTTP transport with timeouts, bearer-token support, idempotency headers and normalized exceptions.
+- Generic webhook signature verification contract and HMAC-SHA256 implementation.
+- Safepay tracker-based payment, capture, void, refund and SHA-512 webhook verification support.
+- Premier PayFast tokenized transaction, capture, void, refund, status and HMAC-SHA256 request signing support.
+- Stripe PaymentIntents authorization, capture, cancellation, refund and timestamped webhook verification.
+- PayPal OAuth 2.0, Orders v2 authorization, Payments v2 capture, void, refund and server-side webhook verification.
+- Provider integration tests and configuration.
 
 ## [1.0.0] - 2026-11-05
-- Initial release with payment records, transaction history, gateway contracts, webhook event persistence and refund amount tracking.
 
-## Unreleased — Phase 2
+### Added
+- Initial payment records and transaction history.
+- Payment gateway contracts and normalized gateway result DTO.
+- Webhook event persistence and refund amount tracking.
 
-- Added Safepay tracker-based payment, capture, void, refund, provider-action and SHA-512 webhook verification support.
-- Added Premier PayFast API v2.3 tokenized transaction, capture, void, refund, status and HMAC-SHA256 request signing support.
-- Added opt-in gateway configuration and provider integration tests.
-
-## Unreleased — Phase 3
-
-- Added Stripe PaymentIntents authorization, capture, cancellation and refund operations.
-- Added Stripe timestamped webhook signature verification with replay-window tolerance.
-- Added PayPal OAuth 2.0, Orders v2 authorization, Payments v2 capture, void and refund operations.
-- Added PayPal server-side webhook verification through the official verification endpoint.
-- Added opt-in Stripe and PayPal configuration and mocked HTTP / signature tests.
