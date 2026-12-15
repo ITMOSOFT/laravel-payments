@@ -14,6 +14,7 @@ Gateway-agnostic payment intents, transactions and webhook event tracking for La
 - Events for authorization, capture, failure and refund updates.
 - Stripe PaymentIntents, SetupIntents and saved PaymentMethod API operations.
 - Stripe off-session PaymentIntent support with automatic-capture enforcement.
+- Capture and failure events are dispatched after the outermost database transaction commits.
 
 ## Requirements
 
@@ -42,7 +43,7 @@ $payment = Payments::create([
 ]);
 ```
 
-The `PaymentManager` continues to record verified gateway outcomes; it does not itself initiate external money movement.
+The `PaymentManager` records verified gateway outcomes; it does not itself initiate external money movement.
 
 ## Register a gateway adapter
 
@@ -156,6 +157,12 @@ Use `GatewayHttpClient` from a provider adapter. It applies the gateway's config
 `WebhookSignatureVerifier` is the extension contract. The included `HmacSha256WebhookVerifier` verifies an HMAC-SHA256 digest over the exact raw request body and uses constant-time comparison. Provider formats involving timestamped signatures, signed field concatenation, asymmetric keys, or replay windows require provider-specific implementations. Verify before recording or processing events. Validate account, event type, amount, currency, and payment reference independently.
 
 The existing `recordWebhook()` and `markWebhookProcessed()` methods remain unchanged. A valid signature alone does not authorize a payment state transition.
+
+## Payment events and database transactions
+
+`PaymentCaptured` and `PaymentFailed` implement Laravel's `ShouldDispatchAfterCommit` contract. If `PaymentManager::capture()` or `PaymentManager::fail()` runs inside an existing transaction, listeners are invoked only after the outermost transaction commits. If that transaction rolls back, those events are not dispatched.
+
+This prevents listeners from sending notifications, granting entitlements, or triggering other external side effects for a payment state change that did not commit.
 
 ## Status behavior
 

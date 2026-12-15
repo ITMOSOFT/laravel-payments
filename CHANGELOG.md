@@ -4,6 +4,17 @@ All notable changes to `itmosoft/laravel-payments` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Defer `PaymentCaptured` and `PaymentFailed` dispatch until the outermost database transaction commits.
+- Prevent capture/failure listeners from running when an enclosing transaction rolls back.
+
+### Tests
+- Add regression coverage for capture event dispatch after outer transaction commit.
+- Add regression coverage for capture event suppression after outer transaction rollback.
+- Add regression coverage for failure event suppression after outer transaction rollback.
+
+## [1.3.0] - 2026-12-07
+
 ### Added
 - Stripe SetupIntent creation, retrieval and cancellation operations.
 - Stripe PaymentMethod listing, retrieval and detachment operations.
@@ -47,4 +58,3 @@ All notable changes to `itmosoft/laravel-payments` are documented in this file.
 - Initial payment records and transaction history.
 - Payment gateway contracts and normalized gateway result DTO.
 - Webhook event persistence and refund amount tracking.
-

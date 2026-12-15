@@ -2,10 +2,15 @@
 
 namespace ItmoSoft\Payments\Tests\Feature;
 
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use ItmoSoft\Payments\Events\PaymentCaptured;
+use ItmoSoft\Payments\Events\PaymentFailed;
 use ItmoSoft\Payments\Exceptions\InvalidPaymentState;
 use ItmoSoft\Payments\Services\PaymentManager;
 use ItmoSoft\Payments\Tests\TestCase;
 use InvalidArgumentException;
+use RuntimeException;
 
 class PaymentManagerTest extends TestCase
 {
@@ -78,5 +83,72 @@ class PaymentManagerTest extends TestCase
         $second = $manager->recordWebhook($payment, $data);
         $this->assertSame($first->id, $second->id);
         $this->assertSame(1, $payment->webhookEvents()->count());
+    }
+
+    public function test_payment_captured_event_is_not_dispatched_when_outer_transaction_rolls_back(): void
+    {
+        $manager = app(PaymentManager::class);
+        $payment = $manager->create(['order_id' => 14, 'amount' => 20]);
+        $dispatched = false;
+
+        Event::listen(PaymentCaptured::class, function () use (&$dispatched): void {
+            $dispatched = true;
+        });
+
+        try {
+            DB::transaction(function () use ($manager, $payment, &$dispatched): void {
+                $manager->capture($payment);
+                $this->assertFalse($dispatched, 'Capture event must wait for the outer transaction.');
+                throw new RuntimeException('Force outer transaction rollback.');
+            });
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Force outer transaction rollback.', $exception->getMessage());
+        }
+
+        $this->assertFalse($dispatched);
+        $this->assertSame('pending', $payment->fresh()->status);
+    }
+
+    public function test_payment_captured_event_is_dispatched_after_outer_transaction_commits(): void
+    {
+        $manager = app(PaymentManager::class);
+        $payment = $manager->create(['order_id' => 15, 'amount' => 20]);
+        $dispatched = false;
+
+        Event::listen(PaymentCaptured::class, function () use (&$dispatched): void {
+            $dispatched = true;
+        });
+
+        DB::transaction(function () use ($manager, $payment, &$dispatched): void {
+            $manager->capture($payment);
+            $this->assertFalse($dispatched, 'Capture event must not fire before the outer transaction commits.');
+        });
+
+        $this->assertTrue($dispatched);
+        $this->assertSame('captured', $payment->fresh()->status);
+    }
+
+    public function test_payment_failed_event_is_not_dispatched_when_outer_transaction_rolls_back(): void
+    {
+        $manager = app(PaymentManager::class);
+        $payment = $manager->create(['order_id' => 16, 'amount' => 20]);
+        $dispatched = false;
+
+        Event::listen(PaymentFailed::class, function () use (&$dispatched): void {
+            $dispatched = true;
+        });
+
+        try {
+            DB::transaction(function () use ($manager, $payment, &$dispatched): void {
+                $manager->fail($payment);
+                $this->assertFalse($dispatched, 'Failure event must wait for the outer transaction.');
+                throw new RuntimeException('Force outer transaction rollback.');
+            });
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Force outer transaction rollback.', $exception->getMessage());
+        }
+
+        $this->assertFalse($dispatched);
+        $this->assertSame('pending', $payment->fresh()->status);
     }
 }
